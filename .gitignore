@@ -1,0 +1,25 @@
+# Secrets & environment variables
+.env
+.env.*
+!.env.example
+
+# Python virtual environments & bytecode
+.venv/
+__pycache__/
+*.py[cod]
+*$py.class
+
+# Testing, linting & tooling caches
+.pytest_cache/
+.ruff_cache/
+
+# Logs
+*.log
+
+# OS-specific files (Windows & macOS)
+desktop.ini
+.DS_Store
+
+# Raw regulatory/source data (keep directory placeholder tracked if added later)
+data/raw/*
+!data/raw/.gitkeep
