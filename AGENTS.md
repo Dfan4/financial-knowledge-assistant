@@ -53,5 +53,6 @@ Mantén las explicaciones directas, claras y sin sobrecargar de jerga innecesari
   - **Prohibido** añadir dependencias, infraestructura o capas correspondientes a semanas futuras (nada de `pgvector`, `FastAPI`, `LangChain` ni `Docker`) hasta que se aborde explícitamente su semana/Issue.
 - **Flujo Git obligatorio:**
   - **Nunca** desarrollar funcionalidades directamente en `main`.
-  - Crear siempre una rama `feat/<issue>-<slug>` vinculada a su Issue correspondiente.
+  - Crear siempre una rama `feat/<issue>-<slug>` vinculada a su Issue correspondiente.ç
+- Antes de implementar cualquier funcionalidad nueva o cambio de arquitectura, aplica la skill `.agents/skills/plan-feature/SKILL.md` y espera aprobación antes de escribir código.
   - Vincular cada Pull Request al Issue con `Closes #N` y ejecutar la skill `pre-pr` antes de proponer el `git push`.
