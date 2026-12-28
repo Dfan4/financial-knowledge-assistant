@@ -2,12 +2,16 @@
 
 from __future__ import annotations
 
+from datetime import UTC, datetime
 from typing import Literal, Self
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
+OutputLanguage = Literal["es", "en"]
 DecisionAutonomy = Literal["advisory_only", "human_in_the_loop", "fully_automated"]
 RiskLevel = Literal["prohibited", "high_risk", "limited_risk", "minimal_risk"]
+EuAiActRole = Literal["provider", "deployer", "both", "unclear"]
+ConfidenceLevel = Literal["high", "medium", "low"]
 
 _MAX_DATA_CATEGORY_LENGTH = 100
 _MAX_ASSESSMENT_ITEM_LENGTH = 300
@@ -99,6 +103,13 @@ class AIUseCaseInput(BaseModel):
         max_length=200,
         description="Optional description of internal or external end users of the system.",
     )
+    output_language: OutputLanguage = Field(
+        default="es",
+        description=(
+            "Target language ('es' or 'en') for free-text assessment fields and the "
+            "deterministic non-binding disclaimer."
+        ),
+    )
 
     @field_validator("personal_data_categories")
     @classmethod
@@ -130,11 +141,26 @@ class ComplianceAssessment(BaseModel):
             "'prohibited', 'high_risk', 'limited_risk', or 'minimal_risk'."
         ),
     )
+    eu_ai_act_role: EuAiActRole = Field(
+        ...,
+        description=(
+            "Preliminary EU AI Act operator role of the financial institution: "
+            "'provider', 'deployer', 'both', or 'unclear'."
+        ),
+    )
+    confidence_level: ConfidenceLevel = Field(
+        ...,
+        description=(
+            "Self-assessed confidence in the preliminary triage classification: "
+            "'high', 'medium', or 'low'."
+        ),
+    )
     requires_human_review: bool = Field(
         ...,
         description=(
             "Whether mandatory human compliance or legal review is required before proceeding. "
-            "Must be True when risk_level is 'high_risk' or 'prohibited'."
+            "Must be True when risk_level is 'high_risk' or 'prohibited', or when "
+            "confidence_level is 'low'."
         ),
     )
     rationale: str = Field(
@@ -142,8 +168,8 @@ class ComplianceAssessment(BaseModel):
         min_length=20,
         max_length=2000,
         description=(
-            "Clear, concise justification explaining the assigned risk_level and "
-            "review decision based on the initiative characteristics."
+            "Clear, concise justification explaining the assigned risk_level, operator role, "
+            "and review decision based on the initiative characteristics."
         ),
     )
     identified_risks: list[str] = Field(
@@ -159,6 +185,14 @@ class ComplianceAssessment(BaseModel):
             "Distinct high-level EU AI Act obligations applicable to the initiative. "
             "Must be non-empty for 'high_risk' or 'prohibited', and whenever "
             "identified_risks contains any item."
+        ),
+    )
+    information_gaps: list[str] = Field(
+        default_factory=list,
+        description=(
+            "Missing facts or ambiguities needed to refine the preliminary triage. "
+            "Must contain at least one item when confidence_level is 'low' or "
+            "eu_ai_act_role is 'unclear'."
         ),
     )
 
@@ -177,6 +211,15 @@ class ComplianceAssessment(BaseModel):
         return _validate_unique_non_empty_items(
             value,
             field_name="applicable_obligations",
+            max_item_length=_MAX_ASSESSMENT_ITEM_LENGTH,
+        )
+
+    @field_validator("information_gaps")
+    @classmethod
+    def validate_information_gaps(cls, value: list[str]) -> list[str]:
+        return _validate_unique_non_empty_items(
+            value,
+            field_name="information_gaps",
             max_item_length=_MAX_ASSESSMENT_ITEM_LENGTH,
         )
 
@@ -205,7 +248,81 @@ class ComplianceAssessment(BaseModel):
                 "contains one or more items."
             )
 
+        if self.confidence_level == "low":
+            if not self.requires_human_review:
+                errors.append("requires_human_review must be True when confidence_level is 'low'.")
+            if not self.information_gaps:
+                errors.append(
+                    "information_gaps must contain at least one item when "
+                    "confidence_level is 'low'."
+                )
+
+        if self.eu_ai_act_role == "unclear" and not self.information_gaps:
+            errors.append(
+                "information_gaps must contain at least one item when eu_ai_act_role is 'unclear'."
+            )
+
         if errors:
             raise ValueError(" ".join(errors))
 
         return self
+
+
+class TriageResult(BaseModel):
+    """Deterministic Python-populated wrapper around a validated ComplianceAssessment."""
+
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+    assessment: ComplianceAssessment = Field(
+        ...,
+        description="Validated preliminary EU AI Act compliance assessment returned by the LLM.",
+    )
+    disclaimer: str = Field(
+        ...,
+        min_length=20,
+        max_length=1000,
+        description="Fixed non-binding regulatory notice populated deterministically by Python.",
+    )
+    model: str = Field(
+        ...,
+        min_length=1,
+        max_length=120,
+        description="Gemini model identifier used to generate the assessment.",
+    )
+    prompt_version: str = Field(
+        ...,
+        min_length=1,
+        max_length=40,
+        description="Deterministic version identifier of the system/user prompt template.",
+    )
+    assessed_at: datetime = Field(
+        ...,
+        description="Timezone-aware UTC timestamp when the pre-triage completed.",
+    )
+    latency_ms: int = Field(
+        ...,
+        ge=0,
+        description="End-to-end latency of the LLM call in milliseconds.",
+    )
+    input_tokens: int | None = Field(
+        default=None,
+        ge=0,
+        description="Prompt token count reported by Gemini, if available.",
+    )
+    output_tokens: int | None = Field(
+        default=None,
+        ge=0,
+        description="Output candidate token count reported by Gemini, if available.",
+    )
+    total_tokens: int | None = Field(
+        default=None,
+        ge=0,
+        description="Total token count reported by Gemini, if available.",
+    )
+
+    @field_validator("assessed_at")
+    @classmethod
+    def validate_utc_timestamp(cls, value: datetime) -> datetime:
+        if value.tzinfo is None or value.utcoffset() is None:
+            raise ValueError("assessed_at must be a timezone-aware UTC datetime.")
+        return value.astimezone(UTC)
